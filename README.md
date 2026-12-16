@@ -1,6 +1,6 @@
 # @geekflare/ai-sdk
 
-[Geekflare](https://geekflare.com) tools for the [Vercel AI SDK](https://ai-sdk.dev): live web search (including the full Google results page), page scraping, screenshots, and website diagnostics.
+[Geekflare](https://geekflare.com) tools for the [Vercel AI SDK](https://ai-sdk.dev): live web search (including the full Google results page), page scraping, site crawling and mapping, background scraping of long URL lists, screenshots, and website diagnostics.
 
 ```bash
 npm install @geekflare/ai-sdk
@@ -55,6 +55,11 @@ const { text } = await generateText({
 | --- | --- | --- |
 | `geekflareSearch()` | Web, news, or image search. `serp: true` returns the full Google results page (organic results, AI Overview, People Also Ask) by country or city | `query`, `serp`, `source`, `limit`, `location`, `city`, `time` |
 | `geekflareScrape()` | Page content as Markdown (default), text, HTML, or JSON; `template: "product"` or `"contact"` for structured data | `url`, `template` |
+| `geekflareScrapeAsync()` | Scrape up to 10,000 URLs as one background job and get a job id | `urls`, `template` |
+| `geekflareScrapeAsyncStatus()` | Job progress and results; `includeContent: true` returns the pages | `id`, `offset`, `limit`, `includeContent` |
+| `geekflareScrapeAsyncCancel()` | Cancel a job that has not finished | `id` |
+| `geekflareCrawl()` | Content of a site's pages from one start URL, 20 pages by default and up to 500 | `url`, `maxPages`, `maxDepth`, `allowPatterns`, `denyPatterns` |
+| `geekflareMap()` | Every URL on a site with its status code, without page content | `url`, `maxPages`, `maxDepth`, `allowPatterns`, `denyPatterns` |
 | `geekflareScreenshot()` | Viewport or full-page screenshot, returned as a hosted image URL | `url`, `fullPage` |
 | `geekflareWebsiteCheck()` | One website check: `site_status`, `dns_records`, `dnssec`, `tls_scan`, `redirect_check`, `broken_links`, `load_time`, `mixed_content`, `lighthouse` | `url`, `check` |
 | `geekflareTools()` | All of the above, keyed by name | – |
@@ -68,6 +73,8 @@ Every tool accepts `apiKey`, `baseUrl`, and `timeoutMs` (default 180000). Some a
 ```ts
 geekflareSearch({ limit: 5, location: "us", includeDomains: ["github.com"] });
 geekflareScrape({ format: "markdown-llm" }); // markdown | markdown-llm | text | text-llm | html | html-llm | json
+geekflareScrapeAsync({ format: "markdown-llm" }); // same formats as geekflareScrape
+geekflareCrawl({ maxPages: 50, renderJS: false }); // also format: markdown | html
 geekflareScreenshot({ device: "mobile", type: "webp" });
 ```
 
@@ -77,7 +84,7 @@ API errors (invalid key, no credits, unreachable site) throw `GeekflareAPIError`
 
 ## Notes
 
-- Each call uses Geekflare credits on your account; see [pricing](https://geekflare.com/pricing/).
+- Each call uses Geekflare credits on your account, and crawling and async scraping are charged per page; see [pricing](https://geekflare.com/pricing/).
 - Use the tools for publicly accessible pages only.
 - The tools send the queries, URLs, and options you pass to `api.geekflare.com`. See the [Geekflare privacy policy](https://geekflare.com/privacy/).
 

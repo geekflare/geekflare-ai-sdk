@@ -1,7 +1,7 @@
 {
   "name": "@geekflare/ai-sdk",
-  "version": "0.1.0",
-  "description": "Geekflare tools for the Vercel AI SDK: web search with Google SERP, page scraping, screenshots, and website diagnostics.",
+  "version": "0.2.0",
+  "description": "Geekflare tools for the Vercel AI SDK: web search with Google SERP, page scraping, site crawling, screenshots, and website diagnostics.",
   "keywords": [
     "ai",
     "ai-sdk",
@@ -11,6 +11,7 @@
     "web-search",
     "serp",
     "scraping",
+    "crawling",
     "screenshot",
     "agents"
   ],

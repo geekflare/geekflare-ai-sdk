@@ -1,7 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 
-import { callGeekflare, type GeekflareClientOptions, normalizeUrl } from "./client";
+import { callGeekflare, DEFAULT_TIMEOUT_MS, type GeekflareClientOptions, normalizeUrl, requestGeekflare } from "./client";
 
 export const WEBSITE_CHECKS = {
   site_status: "up",
@@ -102,6 +102,174 @@ export const geekflareScrape = (options: GeekflareScrapeOptions = {}) =>
       ),
   });
 
+/** Scrape a list of up to 10,000 URLs as one background job. */
+export const geekflareScrapeAsync = (options: GeekflareScrapeOptions = {}) =>
+  tool({
+    description:
+      "Scrape a list of up to 10,000 URLs as one background job and return the job id right away. Follow it with " +
+      "geekflareScrapeAsyncStatus. Credits are charged for every page. Use geekflareScrape for one page, and " +
+      "geekflareCrawl when you don't have the URLs.",
+    inputSchema: z.object({
+      urls: z.array(z.string().min(1)).min(1).max(10_000).describe("Full URLs of the pages. Duplicates are removed."),
+      template: z.enum(["product", "contact"]).optional().describe("Structured extraction for every page."),
+    }),
+    execute: async (input, execOptions) =>
+      callGeekflare(
+        "webscraping/async",
+        {
+          urls: input.urls.map(normalizeUrl),
+          format: [options.format ?? "markdown"],
+          template: input.template,
+          extractionMode: input.template ? "template" : undefined,
+        },
+        options,
+        execOptions?.abortSignal,
+      ),
+  });
+
+const jobId = z
+  .string()
+  .regex(/^[\w-]+$/)
+  .describe("Job id returned by geekflareScrapeAsync.");
+
+const MAX_CONTENT_RESULTS = 20;
+
+/** Get the progress and results of a `geekflareScrapeAsync` job, with or without the page content. */
+export const geekflareScrapeAsyncStatus = (options: GeekflareClientOptions = {}) =>
+  tool({
+    description:
+      "Get the status, page counts, credits, and results of a geekflareScrapeAsync job. Free. If the job is queued " +
+      "or running, wait a few seconds before checking again. Set includeContent to true to read the pages, and page " +
+      "through them with offset.",
+    inputSchema: z.object({
+      id: jobId,
+      offset: z.number().int().min(0).optional().describe("Number of results to skip."),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .optional()
+        .describe("Number of results. Defaults to 50, or 20 (the maximum) with includeContent."),
+      includeContent: z
+        .boolean()
+        .optional()
+        .describe("Return the scraped content instead of a temporary contentUrl link."),
+    }),
+    execute: async (input, execOptions): Promise<Record<string, unknown>> => {
+      const limit = input.includeContent
+        ? Math.min(input.limit ?? MAX_CONTENT_RESULTS, MAX_CONTENT_RESULTS)
+        : input.limit;
+      const job = await requestGeekflare(
+        "GET",
+        `webscraping/async/${input.id}`,
+        { offset: input.offset, limit },
+        options,
+        execOptions?.abortSignal,
+      );
+      if (!input.includeContent || !Array.isArray(job.results)) return job;
+      const results = await Promise.all(
+        job.results.map((result) => loadContent(result, options.timeoutMs, execOptions?.abortSignal)),
+      );
+      return { ...job, results };
+    },
+  });
+
+/** Replace a result's temporary `contentUrl` with its content. The link is signed, so the API key is not sent. */
+async function loadContent(
+  result: Record<string, unknown>,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  abortSignal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const { contentUrl, ...rest } = result;
+  if (typeof contentUrl !== "string") return result;
+  try {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const response = await fetch(contentUrl, {
+      signal: abortSignal ? AbortSignal.any([abortSignal, timeout]) : timeout,
+    });
+    if (!response.ok) throw new Error(response.statusText);
+    const page = (await response.json()) as Record<string, unknown>;
+    return { ...rest, data: page.data, aiResult: page.aiResult };
+  } catch {
+    return { ...result, contentError: "Could not load the content. Use contentUrl." };
+  }
+}
+
+/** Cancel a `geekflareScrapeAsync` job that has not finished. */
+export const geekflareScrapeAsyncCancel = (options: GeekflareClientOptions = {}) =>
+  tool({
+    description:
+      "Cancel a geekflareScrapeAsync job that has not finished. Pages already scraped stay available and are charged.",
+    inputSchema: z.object({ id: jobId }),
+    execute: async (input, execOptions) =>
+      callGeekflare(`webscraping/async/${input.id}/cancel`, {}, options, execOptions?.abortSignal),
+  });
+
+const siteScope = {
+  url: z.string().min(1).describe("Full URL to start from, a domain such as example.com, or a sitemap URL."),
+  maxDepth: z.number().int().min(0).optional().describe("Links away from the start URL to go. Defaults to 3."),
+  allowPatterns: z.array(z.string()).optional().describe("Only include URLs matching these patterns, e.g. /docs/*."),
+  denyPatterns: z.array(z.string()).optional().describe("Skip URLs matching these patterns, e.g. /tag/*."),
+};
+
+export interface GeekflareCrawlOptions extends GeekflareClientOptions {
+  /** Default number of pages to fetch (1-500). Defaults to 20. The model can override it per call. */
+  maxPages?: number;
+  /** Output format for each page. Defaults to `markdown`. */
+  format?: "markdown" | "html";
+  /** Set to `false` for static sites to keep every page at the lower credit rate. */
+  renderJS?: boolean;
+}
+
+/** Crawl a website from one URL and return the content of its pages. */
+export const geekflareCrawl = (options: GeekflareCrawlOptions = {}) => {
+  const defaultPages = options.maxPages ?? 20;
+  return tool({
+    description:
+      "Crawl a website from a start URL and return the content of its pages. Use it to read a site or section when " +
+      "you don't have the URLs. Credits are charged for every page, so keep maxPages and allowPatterns tight, and " +
+      "run geekflareMap first to see what a crawl would visit.",
+    inputSchema: z.object({
+      ...siteScope,
+      maxPages: z
+        .number()
+        .int()
+        .min(1)
+        .max(500)
+        .optional()
+        .describe(`Most pages to fetch, up to 500. Defaults to ${defaultPages}.`),
+    }),
+    execute: async (input, execOptions) =>
+      callGeekflare(
+        "crawl/sync",
+        {
+          ...input,
+          url: normalizeUrl(input.url),
+          maxPages: input.maxPages ?? defaultPages,
+          format: options.format,
+          renderJS: options.renderJS,
+        },
+        options,
+        execOptions?.abortSignal,
+      ),
+  });
+};
+
+/** List every URL on a website with its status code and depth, without page content. */
+export const geekflareMap = (options: GeekflareClientOptions = {}) =>
+  tool({
+    description:
+      "List the URLs of a website with their HTTP status codes and link depth, without page content. Use it to see a " +
+      "site before crawling, find broken pages, or build a URL list. estimatedCredits is the minimum cost of crawling " +
+      "the pages found.",
+    inputSchema: z.object({
+      ...siteScope,
+      maxPages: z.number().int().min(1).max(10_000).optional().describe("Most URLs to return. Defaults to 500."),
+    }),
+    execute: async (input, execOptions) =>
+      callGeekflare("map", { ...input, url: normalizeUrl(input.url) }, options, execOptions?.abortSignal),
+  });
+
 export interface GeekflareScreenshotOptions extends GeekflareClientOptions {
   /** Device to emulate. Defaults to `desktop`. */
   device?: "desktop" | "mobile";
@@ -150,6 +318,11 @@ export const geekflareWebsiteCheck = (options: GeekflareClientOptions = {}) =>
 export const geekflareTools = (options: GeekflareClientOptions = {}) => ({
   geekflareSearch: geekflareSearch(options),
   geekflareScrape: geekflareScrape(options),
+  geekflareScrapeAsync: geekflareScrapeAsync(options),
+  geekflareScrapeAsyncStatus: geekflareScrapeAsyncStatus(options),
+  geekflareScrapeAsyncCancel: geekflareScrapeAsyncCancel(options),
+  geekflareCrawl: geekflareCrawl(options),
+  geekflareMap: geekflareMap(options),
   geekflareScreenshot: geekflareScreenshot(options),
   geekflareWebsiteCheck: geekflareWebsiteCheck(options),
 });

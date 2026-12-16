@@ -7,10 +7,16 @@ export {
   normalizeUrl,
 } from "./client";
 export {
+  type GeekflareCrawlOptions,
   type GeekflareScrapeOptions,
   type GeekflareScreenshotOptions,
   type GeekflareSearchOptions,
+  geekflareCrawl,
+  geekflareMap,
   geekflareScrape,
+  geekflareScrapeAsync,
+  geekflareScrapeAsyncCancel,
+  geekflareScrapeAsyncStatus,
   geekflareScreenshot,
   geekflareSearch,
   geekflareTools,

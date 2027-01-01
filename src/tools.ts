@@ -1,4 +1,4 @@
-import { tool } from "ai";
+import { type Tool, tool } from "ai";
 import { z } from "zod";
 
 import { callGeekflare, DEFAULT_TIMEOUT_MS, type GeekflareClientOptions, normalizeUrl, requestGeekflare } from "./client";
@@ -16,6 +16,71 @@ export const WEBSITE_CHECKS = {
 } as const;
 
 export type WebsiteCheck = keyof typeof WEBSITE_CHECKS;
+
+/**
+ * A Geekflare tool. Typed with the installed `ai` version's own `Tool`, so the published types work with AI SDK 5, 6, and 7.
+ * Without this, the build would inline the `Tool` shape of the version we compile against.
+ */
+export type GeekflareTool<INPUT> = Tool<INPUT, Record<string, unknown>> & {
+  execute: NonNullable<Tool<INPUT, Record<string, unknown>>["execute"]>;
+};
+
+const defineTool = <INPUT>(definition: {
+  description: string;
+  inputSchema: z.ZodType<INPUT>;
+  execute: (input: INPUT, options?: { abortSignal?: AbortSignal }) => Promise<Record<string, unknown>>;
+}): GeekflareTool<INPUT> => tool(definition as never) as unknown as GeekflareTool<INPUT>;
+
+export interface GeekflareSearchInput {
+  query: string;
+  serp?: boolean;
+  source?: "web" | "news" | "images";
+  limit?: number;
+  location?: string;
+  city?: string;
+  time?: string;
+}
+
+export interface GeekflareScrapeInput {
+  url: string;
+  template?: "product" | "contact";
+}
+
+export interface GeekflareScrapeAsyncInput {
+  urls: string[];
+  template?: "product" | "contact";
+}
+
+export interface GeekflareScrapeAsyncStatusInput {
+  id: string;
+  offset?: number;
+  limit?: number;
+  includeContent?: boolean;
+}
+
+export interface GeekflareScrapeAsyncCancelInput {
+  id: string;
+}
+
+export interface GeekflareMapInput {
+  url: string;
+  maxDepth?: number;
+  allowPatterns?: string[];
+  denyPatterns?: string[];
+  maxPages?: number;
+}
+
+export type GeekflareCrawlInput = GeekflareMapInput;
+
+export interface GeekflareScreenshotInput {
+  url: string;
+  fullPage?: boolean;
+}
+
+export interface GeekflareWebsiteCheckInput {
+  url: string;
+  check: WebsiteCheck;
+}
 
 const checkNames = Object.keys(WEBSITE_CHECKS) as [WebsiteCheck, ...WebsiteCheck[]];
 
@@ -36,8 +101,8 @@ export interface GeekflareSearchOptions extends GeekflareClientOptions {
  * Web, news, or image search with Geekflare. With `serp: true` the tool returns the
  * full Google results page (organic results, AI Overview, People Also Ask).
  */
-export const geekflareSearch = (options: GeekflareSearchOptions = {}) =>
-  tool({
+export const geekflareSearch = (options: GeekflareSearchOptions = {}): GeekflareTool<GeekflareSearchInput> =>
+  defineTool({
     description:
       "Search the live web, news, or images and return titles, URLs, and snippets. " +
       "Set serp to true to get the full Google results page (organic results, AI Overview, People Also Ask) " +
@@ -76,8 +141,8 @@ export interface GeekflareScrapeOptions extends GeekflareClientOptions {
 }
 
 /** Fetch a public web page and return its content as Markdown, text, HTML, or structured JSON. */
-export const geekflareScrape = (options: GeekflareScrapeOptions = {}) =>
-  tool({
+export const geekflareScrape = (options: GeekflareScrapeOptions = {}): GeekflareTool<GeekflareScrapeInput> =>
+  defineTool({
     description:
       "Fetch a public web page and return its content (Markdown by default). Use template product or contact " +
       "for structured data. Only for publicly accessible pages.",
@@ -103,8 +168,8 @@ export const geekflareScrape = (options: GeekflareScrapeOptions = {}) =>
   });
 
 /** Scrape a list of up to 10,000 URLs as one background job. */
-export const geekflareScrapeAsync = (options: GeekflareScrapeOptions = {}) =>
-  tool({
+export const geekflareScrapeAsync = (options: GeekflareScrapeOptions = {}): GeekflareTool<GeekflareScrapeAsyncInput> =>
+  defineTool({
     description:
       "Scrape a list of up to 10,000 URLs as one background job and return the job id right away. Follow it with " +
       "geekflareScrapeAsyncStatus. Credits are charged for every page. Use geekflareScrape for one page, and " +
@@ -135,8 +200,8 @@ const jobId = z
 const MAX_CONTENT_RESULTS = 20;
 
 /** Get the progress and results of a `geekflareScrapeAsync` job, with or without the page content. */
-export const geekflareScrapeAsyncStatus = (options: GeekflareClientOptions = {}) =>
-  tool({
+export const geekflareScrapeAsyncStatus = (options: GeekflareClientOptions = {}): GeekflareTool<GeekflareScrapeAsyncStatusInput> =>
+  defineTool({
     description:
       "Get the status, page counts, credits, and results of a geekflareScrapeAsync job. Free. If the job is queued " +
       "or running, wait a few seconds before checking again. Set includeContent to true to read the pages, and page " +
@@ -196,8 +261,8 @@ async function loadContent(
 }
 
 /** Cancel a `geekflareScrapeAsync` job that has not finished. */
-export const geekflareScrapeAsyncCancel = (options: GeekflareClientOptions = {}) =>
-  tool({
+export const geekflareScrapeAsyncCancel = (options: GeekflareClientOptions = {}): GeekflareTool<GeekflareScrapeAsyncCancelInput> =>
+  defineTool({
     description:
       "Cancel a geekflareScrapeAsync job that has not finished. Pages already scraped stay available and are charged.",
     inputSchema: z.object({ id: jobId }),
@@ -222,9 +287,9 @@ export interface GeekflareCrawlOptions extends GeekflareClientOptions {
 }
 
 /** Crawl a website from one URL and return the content of its pages. */
-export const geekflareCrawl = (options: GeekflareCrawlOptions = {}) => {
+export const geekflareCrawl = (options: GeekflareCrawlOptions = {}): GeekflareTool<GeekflareCrawlInput> => {
   const defaultPages = options.maxPages ?? 20;
-  return tool({
+  return defineTool({
     description:
       "Crawl a website from a start URL and return the content of its pages. Use it to read a site or section when " +
       "you don't have the URLs. Credits are charged for every page, so keep maxPages and allowPatterns tight, and " +
@@ -256,8 +321,8 @@ export const geekflareCrawl = (options: GeekflareCrawlOptions = {}) => {
 };
 
 /** List every URL on a website with its status code and depth, without page content. */
-export const geekflareMap = (options: GeekflareClientOptions = {}) =>
-  tool({
+export const geekflareMap = (options: GeekflareClientOptions = {}): GeekflareTool<GeekflareMapInput> =>
+  defineTool({
     description:
       "List the URLs of a website with their HTTP status codes and link depth, without page content. Use it to see a " +
       "site before crawling, find broken pages, or build a URL list. estimatedCredits is the minimum cost of crawling " +
@@ -278,8 +343,8 @@ export interface GeekflareScreenshotOptions extends GeekflareClientOptions {
 }
 
 /** Capture a screenshot of a web page and return a hosted image URL. */
-export const geekflareScreenshot = (options: GeekflareScreenshotOptions = {}) =>
-  tool({
+export const geekflareScreenshot = (options: GeekflareScreenshotOptions = {}): GeekflareTool<GeekflareScreenshotInput> =>
+  defineTool({
     description: "Take a screenshot of a web page (viewport or full page) and return a hosted image URL.",
     inputSchema: z.object({
       url: z.string().min(1).describe("Full URL of the page, or a domain such as example.com."),
@@ -300,8 +365,8 @@ export const geekflareScreenshot = (options: GeekflareScreenshotOptions = {}) =>
   });
 
 /** Run one website diagnostic: uptime, DNS, DNSSEC, TLS, redirects, broken links, load time, mixed content, Lighthouse. */
-export const geekflareWebsiteCheck = (options: GeekflareClientOptions = {}) =>
-  tool({
+export const geekflareWebsiteCheck = (options: GeekflareClientOptions = {}): GeekflareTool<GeekflareWebsiteCheckInput> =>
+  defineTool({
     description:
       "Run one website check and return the result: site_status (up/down), dns_records, dnssec, tls_scan " +
       "(certificate and TLS versions), redirect_check, broken_links, load_time, mixed_content, or lighthouse " +
@@ -314,8 +379,20 @@ export const geekflareWebsiteCheck = (options: GeekflareClientOptions = {}) =>
       callGeekflare(WEBSITE_CHECKS[input.check], { url: normalizeUrl(input.url) }, options, execOptions?.abortSignal),
   });
 
+export type GeekflareTools = {
+  geekflareSearch: GeekflareTool<GeekflareSearchInput>;
+  geekflareScrape: GeekflareTool<GeekflareScrapeInput>;
+  geekflareScrapeAsync: GeekflareTool<GeekflareScrapeAsyncInput>;
+  geekflareScrapeAsyncStatus: GeekflareTool<GeekflareScrapeAsyncStatusInput>;
+  geekflareScrapeAsyncCancel: GeekflareTool<GeekflareScrapeAsyncCancelInput>;
+  geekflareCrawl: GeekflareTool<GeekflareCrawlInput>;
+  geekflareMap: GeekflareTool<GeekflareMapInput>;
+  geekflareScreenshot: GeekflareTool<GeekflareScreenshotInput>;
+  geekflareWebsiteCheck: GeekflareTool<GeekflareWebsiteCheckInput>;
+};
+
 /** All Geekflare tools, keyed by tool name, sharing the same client options. */
-export const geekflareTools = (options: GeekflareClientOptions = {}) => ({
+export const geekflareTools = (options: GeekflareClientOptions = {}): GeekflareTools => ({
   geekflareSearch: geekflareSearch(options),
   geekflareScrape: geekflareScrape(options),
   geekflareScrapeAsync: geekflareScrapeAsync(options),
